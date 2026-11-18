@@ -35,6 +35,7 @@ from .http_client import DefaultSerializerType, HTTPClient, ParamsType
 from .urls import WORKSHEET_DRIVE_URL
 from .utils import (
     DateTimeOption,
+    DelimiterType,
     Dimension,
     GridRangeType,
     InsertDataOption,
@@ -185,13 +186,11 @@ class Worksheet:
             )
 
         if client is None or not isinstance(client, HTTPClient):
-            raise RuntimeError(
-                """Missing HTTP Client, it must be provided with a
+            raise RuntimeError("""Missing HTTP Client, it must be provided with a
                 valid instance of type gspread.http_client.HTTPClient .
                 Please allocate new Worksheet object using method like:
                 spreadsheet.get_worksheet(0)
-                """
-            )
+                """)
 
         self.spreadsheet_id = spreadsheet_id
         self.client = client
@@ -3690,3 +3689,86 @@ class Worksheet:
 
         values = self.get(pad_values=True)
         return find_table(values, top_left_range_name, direction)
+
+    @cast_to_a1_notation
+    def text_to_column(
+        self,
+        source_range: str,
+        delimiter_type: DelimiterType = DelimiterType.comma,
+        custom_delimiter: Optional[str] = None,
+    ) -> JSONResponse:
+        """
+        Split text from a single column into multiple columns based on a delimiter.
+
+        The split values are written into the cells to the right of the source
+        column, overwriting any existing content there.
+
+        :param str source_range: A string with range value in A1 notation (e.g., 'A:A', 'B2:B10').
+            The range must span exactly one column.
+
+        :param delimiter_type: The type of delimiter to use for splitting.
+            Possible values are:
+
+            ``DelimiterType.comma`` - Split on commas ","
+            ``DelimiterType.semicolon`` - Split on semicolons ";"
+            ``DelimiterType.period`` - Split on periods "."
+            ``DelimiterType.space`` - Split on spaces " "
+            ``DelimiterType.custom`` - Split on a custom delimiter (requires `custom_delimiter`)
+            ``DelimiterType.autodetect`` - Automatically detect the delimiter
+
+        :type delimiter_type: :class:`~gspread.utils.DelimiterType`
+
+        :param str custom_delimiter: (optional) The custom delimiter to use.
+            Required when `delimiter_type` is `DelimiterType.custom`, and only
+            allowed in that case.
+
+        :returns: The response body from the request
+        :rtype: JSONResponse
+
+        :raises ValueError: If the source range spans more than one column, if
+            `delimiter_type` is CUSTOM but no `custom_delimiter` is provided, or if
+            `custom_delimiter` is provided with any other `delimiter_type`.
+
+        Example::
+
+            # Split column A on commas
+            worksheet.text_to_column('A:A', DelimiterType.comma)
+
+            # Split range B2:B10 using a custom delimiter
+            worksheet.text_to_column('B2:B10', DelimiterType.custom, custom_delimiter='|')
+
+            # Auto-detect delimiter for column C
+            worksheet.text_to_column('C:C', DelimiterType.autodetect)
+        """
+        grid_range = a1_range_to_grid_range(source_range, self.id)
+
+        start = grid_range.get("startColumnIndex")
+        end = grid_range.get("endColumnIndex")
+
+        if start is not None and end is not None and end - start != 1:
+            raise ValueError(
+                "Source range must span exactly one column. "
+                f"Got range spanning {end - start} columns."
+            )
+
+        text_to_columns_request: Dict[str, Any] = {
+            "source": grid_range,
+            "delimiterType": delimiter_type,
+        }
+
+        if delimiter_type == DelimiterType.custom:
+            if not custom_delimiter:
+                raise ValueError(
+                    "custom_delimiter parameter is required when delimiter_type "
+                    "is DelimiterType.custom"
+                )
+            text_to_columns_request["delimiter"] = custom_delimiter
+        elif custom_delimiter is not None:
+            raise ValueError(
+                "custom_delimiter can only be used when delimiter_type "
+                "is DelimiterType.custom"
+            )
+
+        body = {"requests": [{"textToColumns": text_to_columns_request}]}
+
+        return self.client.batch_update(self.spreadsheet_id, body)
