@@ -186,13 +186,11 @@ class Worksheet:
             )
 
         if client is None or not isinstance(client, HTTPClient):
-            raise RuntimeError(
-                """Missing HTTP Client, it must be provided with a
+            raise RuntimeError("""Missing HTTP Client, it must be provided with a
                 valid instance of type gspread.http_client.HTTPClient .
                 Please allocate new Worksheet object using method like:
                 spreadsheet.get_worksheet(0)
-                """
-            )
+                """)
 
         self.spreadsheet_id = spreadsheet_id
         self.client = client
@@ -3692,41 +3690,6 @@ class Worksheet:
         values = self.get(pad_values=True)
         return find_table(values, top_left_range_name, direction)
 
-    def _text_to_column(
-        self,
-        src_range: str,
-        delimiter_type: DelimiterType = DelimiterType.comma,
-        custom_delimiter: Optional[str] = None,
-    ) -> JSONResponse:
-        grid_range = a1_range_to_grid_range(src_range, self.id)
-
-        start = grid_range.get("startColumnIndex")
-        end = grid_range.get("endColumnIndex")
-
-        if start is not None and end is not None:
-            if end - start != 1:
-                raise ValueError(
-                    f"Source range must span exactly one column. "
-                    f"Got range spanning {end - start} columns."
-                )
-
-        if delimiter_type == DelimiterType.custom and custom_delimiter is None:
-            raise ValueError(
-                "custom_delimiter parameter is required when delimiter_type is DelimiterType.custom"
-            )
-
-        text_to_columns_request: Dict[str, Any] = {
-            "source": grid_range,
-            "delimiterType": delimiter_type,
-        }
-
-        if delimiter_type == DelimiterType.custom and custom_delimiter is not None:
-            text_to_columns_request["delimiter"] = custom_delimiter
-
-        body = {"requests": [{"textToColumns": text_to_columns_request}]}
-
-        return self.client.batch_update(self.spreadsheet_id, body)
-
     @cast_to_a1_notation
     def text_to_column(
         self,
@@ -3736,6 +3699,9 @@ class Worksheet:
     ) -> JSONResponse:
         """
         Split text from a single column into multiple columns based on a delimiter.
+
+        The split values are written into the cells to the right of the source
+        column, overwriting any existing content there.
 
         :param str source_range: A string with range value in A1 notation (e.g., 'A:A', 'B2:B10').
             The range must span exactly one column.
@@ -3753,13 +3719,15 @@ class Worksheet:
         :type delimiter_type: :class:`~gspread.utils.DelimiterType`
 
         :param str custom_delimiter: (optional) The custom delimiter to use.
-            Required when `delimiter_type` is `DelimiterType.custom`.
+            Required when `delimiter_type` is `DelimiterType.custom`, and only
+            allowed in that case.
 
         :returns: The response body from the request
         :rtype: JSONResponse
 
-        :raises ValueError: If the source range spans more than one column, or if
-            `delimiter_type` is CUSTOM but no `custom_delimiter` is provided.
+        :raises ValueError: If the source range spans more than one column, if
+            `delimiter_type` is CUSTOM but no `custom_delimiter` is provided, or if
+            `custom_delimiter` is provided with any other `delimiter_type`.
 
         Example::
 
@@ -3772,4 +3740,35 @@ class Worksheet:
             # Auto-detect delimiter for column C
             worksheet.text_to_column('C:C', DelimiterType.autodetect)
         """
-        return self._text_to_column(source_range, delimiter_type, custom_delimiter)
+        grid_range = a1_range_to_grid_range(source_range, self.id)
+
+        start = grid_range.get("startColumnIndex")
+        end = grid_range.get("endColumnIndex")
+
+        if start is not None and end is not None and end - start != 1:
+            raise ValueError(
+                "Source range must span exactly one column. "
+                f"Got range spanning {end - start} columns."
+            )
+
+        text_to_columns_request: Dict[str, Any] = {
+            "source": grid_range,
+            "delimiterType": delimiter_type,
+        }
+
+        if delimiter_type == DelimiterType.custom:
+            if not custom_delimiter:
+                raise ValueError(
+                    "custom_delimiter parameter is required when delimiter_type "
+                    "is DelimiterType.custom"
+                )
+            text_to_columns_request["delimiter"] = custom_delimiter
+        elif custom_delimiter is not None:
+            raise ValueError(
+                "custom_delimiter can only be used when delimiter_type "
+                "is DelimiterType.custom"
+            )
+
+        body = {"requests": [{"textToColumns": text_to_columns_request}]}
+
+        return self.client.batch_update(self.spreadsheet_id, body)
