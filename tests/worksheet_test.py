@@ -4,6 +4,7 @@ import random
 import re
 from inspect import signature
 from typing import Generator
+from unittest import TestCase, mock
 
 import pytest
 from pytest import FixtureRequest
@@ -2074,3 +2075,85 @@ class WorksheetTest(GspreadTest):
         # Further ensure we are able to access the exception's properties after pickling
         reloaded_exception = pickle.loads(pickle.dumps(ex.exception))  # nosec
         self.assertEqual(reloaded_exception.args[0]["status"], "INVALID_ARGUMENT")
+
+
+class WorksheetColumnsTest(TestCase):
+    def _make_worksheet(self) -> Worksheet:
+        mock_spreadsheet = mock.MagicMock(spec=Spreadsheet)
+        mock_spreadsheet.id = "spreadsheet-id"
+        mock_client = mock.MagicMock(spec=gspread.http_client.HTTPClient)
+        return Worksheet(
+            mock_spreadsheet,
+            {"sheetId": 0, "title": "Sheet1"},
+            "spreadsheet-id",
+            mock_client,
+        )
+
+    def test_get_columns_maintain_size_and_combine_merged_cells(self) -> None:
+        """Test get() with major_dimension=COLUMNS, maintain_size, and combine_merged_cells (#1613)"""
+        sheet = self._make_worksheet()
+        with mock.patch.object(
+            sheet.client,
+            "values_get",
+            return_value={
+                "range": "Sheet1!A1:C2",
+                "majorDimension": "COLUMNS",
+                "values": [[1, 4], [2, 5], [3, 6]],
+            },
+        ):
+            res = sheet.get(
+                "A1:C2",
+                major_dimension=utils.Dimension.cols,
+                maintain_size=True,
+            )
+        self.assertEqual(res, [[1, 4], [2, 5], [3, 6]])
+
+        with mock.patch.object(
+            sheet.client,
+            "values_get",
+            return_value={
+                "range": "Sheet1!A1:C2",
+                "majorDimension": "COLUMNS",
+                "values": [["a"]],
+            },
+        ):
+            res_padded = sheet.get(
+                "A1:C2",
+                major_dimension=utils.Dimension.cols,
+                maintain_size=True,
+            )
+        self.assertEqual(res_padded, [["a", ""], ["", ""], ["", ""]])
+
+        with mock.patch.object(
+            sheet.client,
+            "values_get",
+            return_value={
+                "range": "Sheet1!A1:B2",
+                "majorDimension": "COLUMNS",
+                "values": [["M"], ["B1", "B2"]],
+            },
+        ), mock.patch.object(
+            sheet.client,
+            "fetch_sheet_metadata",
+            return_value={
+                "sheets": [
+                    {
+                        "properties": {"title": "Sheet1"},
+                        "merges": [
+                            {
+                                "startRowIndex": 0,
+                                "endRowIndex": 2,
+                                "startColumnIndex": 0,
+                                "endColumnIndex": 1,
+                            }
+                        ],
+                    }
+                ]
+            },
+        ):
+            res_merged = sheet.get(
+                "A1:B2",
+                major_dimension=utils.Dimension.cols,
+                combine_merged_cells=True,
+            )
+        self.assertEqual(res_merged, [["M", "M"], ["B1", "B2"]])

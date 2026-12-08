@@ -782,11 +782,50 @@ def is_scalar(x: Any) -> bool:
     return isinstance(x, str) or not isinstance(x, Sequence)
 
 
+def _apply_merge_to_columns(
+    values: List[List[Any]],
+    new_values: List[List[Any]],
+    merge_start_row: int,
+    merge_end_row: int,
+    merge_start_col: int,
+    merge_end_col: int,
+    max_row_index: int,
+    max_col_index: int,
+) -> None:
+    if merge_start_row >= len(values[merge_start_col]):
+        return
+    top_left_value = values[merge_start_col][merge_start_row]
+    for col_index in range(merge_start_col, min(merge_end_col, max_col_index + 1)):
+        for row_index in range(merge_start_row, min(merge_end_row, max_row_index + 1)):
+            if len(new_values[col_index]) <= row_index:
+                new_values[col_index].extend(
+                    [""] * (row_index + 1 - len(new_values[col_index]))
+                )
+            new_values[col_index][row_index] = top_left_value
+
+
+def _apply_merge_to_rows(
+    values: List[List[Any]],
+    new_values: List[List[Any]],
+    merge_start_row: int,
+    merge_end_row: int,
+    merge_start_col: int,
+    merge_end_col: int,
+    max_row_index: int,
+    max_col_index: int,
+) -> None:
+    top_left_value = values[merge_start_row][merge_start_col]
+    for row_index in range(merge_start_row, min(merge_end_row, max_row_index + 1)):
+        for col_index in range(merge_start_col, min(merge_end_col, max_col_index + 1)):
+            new_values[row_index][col_index] = top_left_value
+
+
 def combined_merge_values(
     worksheet_metadata: Mapping[str, Any],
     values: List[List[Any]],
     start_row_index: int,
     start_col_index: int,
+    major_dimension: Optional[Dimension] = None,
 ) -> List[List[Any]]:
     """For each merged region, replace all values with the value of the top-left cell of the region.
     e.g., replaces
@@ -818,36 +857,41 @@ def combined_merge_values(
     merges = worksheet_metadata.get("merges", [])
     # each merge has "startRowIndex", "endRowIndex", "startColumnIndex", "endColumnIndex
     new_values = [list(row) for row in values]
+    is_cols = major_dimension == Dimension.cols
 
     # max row and column indices
-    max_row_index = len(values) - 1
-    max_col_index = len(values[0]) - 1
+    if is_cols:
+        max_col_index = len(values) - 1
+        max_row_index = max((len(col) for col in values), default=0) - 1
+    else:
+        max_row_index = len(values) - 1
+        max_col_index = len(values[0]) - 1
+
+    apply_merge = _apply_merge_to_columns if is_cols else _apply_merge_to_rows
 
     for merge in merges:
-        merge_start_row, merge_end_row = merge["startRowIndex"], merge["endRowIndex"]
-        merge_start_col, merge_end_col = (
-            merge["startColumnIndex"],
-            merge["endColumnIndex"],
-        )
-        # subtract offset
-        merge_start_row -= start_row_index
-        merge_end_row -= start_row_index
-        merge_start_col -= start_col_index
-        merge_end_col -= start_col_index
+        merge_start_row = merge["startRowIndex"] - start_row_index
+        merge_end_row = merge["endRowIndex"] - start_row_index
+        merge_start_col = merge["startColumnIndex"] - start_col_index
+        merge_end_col = merge["endColumnIndex"] - start_col_index
         # if out of bounds, ignore
-        if merge_start_row > max_row_index or merge_start_col > max_col_index:
+        if (
+            merge_start_row > max_row_index
+            or merge_start_col > max_col_index
+            or merge_start_row < 0
+            or merge_start_col < 0
+        ):
             continue
-        if merge_start_row < 0 or merge_start_col < 0:
-            continue
-        top_left_value = values[merge_start_row][merge_start_col]
-        row_indices = range(merge_start_row, merge_end_row)
-        col_indices = range(merge_start_col, merge_end_col)
-        for row_index in row_indices:
-            for col_index in col_indices:
-                # if out of bounds, ignore
-                if row_index > max_row_index or col_index > max_col_index:
-                    continue
-                new_values[row_index][col_index] = top_left_value
+        apply_merge(
+            values,
+            new_values,
+            merge_start_row,
+            merge_end_row,
+            merge_start_col,
+            merge_end_col,
+            max_row_index,
+            max_col_index,
+        )
 
     return new_values
 
