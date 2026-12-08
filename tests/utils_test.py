@@ -363,6 +363,28 @@ class UtilsTest(unittest.TestCase):
 
         self.assertEqual(actual_combine, expected_combined_cropped)
 
+    def test_combined_merge_values_columns_major_dimension(self):
+        """Test combined_merge_values with major_dimension=COLUMNS (#1613)"""
+        sheet_metadata = {
+            "merges": [
+                {
+                    "startRowIndex": 0,
+                    "endRowIndex": 2,
+                    "startColumnIndex": 0,
+                    "endColumnIndex": 1,
+                }
+            ]
+        }
+        sheet_data = [["M"], ["B1", "B2"]]
+        actual = utils.combined_merge_values(
+            sheet_metadata,
+            sheet_data,
+            start_row_index=0,
+            start_col_index=0,
+            major_dimension=utils.Dimension.cols,
+        )
+        self.assertEqual(actual, [["M", "M"], ["B1", "B2"]])
+
     def test_convert_hex_to_color(self):
         hexcolor = "#FF7F00"
         expected_color = {"red": 1, "green": 0.49803922, "blue": 0}

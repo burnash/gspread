@@ -967,6 +967,8 @@ class Worksheet:
             except KeyError:
                 values = [[]]
 
+        effective_major_dimension = response.get("majorDimension") or major_dimension
+
         if combine_merged_cells is True:
             spreadsheet_meta = self.client.fetch_sheet_metadata(self.spreadsheet_id)
             worksheet_meta = finditem(
@@ -999,6 +1001,7 @@ class Worksheet:
                 values=values,
                 start_row_index=grid_range.get("startRowIndex", 0),
                 start_col_index=grid_range.get("startColumnIndex", 0),
+                major_dimension=effective_major_dimension,
             )
 
         # In case range_name is None
@@ -1011,7 +1014,12 @@ class Worksheet:
             grid_range = a1_range_to_grid_range(a1_range)
             rows = grid_range["endRowIndex"] - grid_range["startRowIndex"]
             cols = grid_range["endColumnIndex"] - grid_range["startColumnIndex"]
-            values = fill_gaps(values, rows=rows, cols=cols)
+            outer, inner = (
+                (cols, rows)
+                if effective_major_dimension == Dimension.cols
+                else (rows, cols)
+            )
+            values = fill_gaps(values, rows=outer, cols=inner)
 
         if return_type is GridRangeType.ValueRange:
             response["values"] = values
