@@ -1797,6 +1797,26 @@ class Worksheet:
         """
         self.resize(cols=self.col_count + cols)
 
+    def _grow_to_fit(self, response: JSONResponse) -> None:
+        """Updates the local row and column counts after appending values.
+
+        The API adds rows and columns only when the values do not fit in the
+        worksheet, so rely on the range it reports as updated.
+        """
+        updated_range = response.get("updates", {}).get("updatedRange")
+        if updated_range is None:
+            return
+
+        # the sheet title can contain a "!", the A1 range cannot
+        grid_range = a1_range_to_grid_range(updated_range.rpartition("!")[2])
+        grid_properties = self._properties["gridProperties"]
+        grid_properties["rowCount"] = max(
+            grid_properties["rowCount"], grid_range["endRowIndex"]
+        )
+        grid_properties["columnCount"] = max(
+            grid_properties["columnCount"], grid_range["endColumnIndex"]
+        )
+
     def append_row(
         self,
         values: Sequence[Union[str, int, float]],
@@ -1896,8 +1916,9 @@ class Worksheet:
         res = self.client.values_append(
             self.spreadsheet_id, range_label, params, body, default_serializer
         )
-        num_new_rows = len(values)
-        self._properties["gridProperties"]["rowCount"] += num_new_rows
+        if insert_data_option == InsertDataOption.insert_rows:
+            self._properties["gridProperties"]["rowCount"] += len(values)
+        self._grow_to_fit(res)
         return res
 
     def insert_row(
@@ -2009,6 +2030,7 @@ class Worksheet:
         res = self.client.values_append(self.spreadsheet_id, range_label, params, body)
         num_new_rows = len(values)
         self._properties["gridProperties"]["rowCount"] += num_new_rows
+        self._grow_to_fit(res)
         return res
 
     def insert_cols(
@@ -2074,6 +2096,7 @@ class Worksheet:
         res = self.client.values_append(self.spreadsheet_id, range_label, params, body)
         num_new_cols = len(values)
         self._properties["gridProperties"]["columnCount"] += num_new_cols
+        self._grow_to_fit(res)
         return res
 
     @cast_to_a1_notation

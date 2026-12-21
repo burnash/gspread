@@ -61,7 +61,9 @@ class WorksheetForwardsSerializerTest(TestCase):
     def _make_worksheet(self):
         client = HTTPClient(auth=None, session=Mock())
         client.values_update = Mock()
-        client.values_append = Mock()
+        client.values_append = Mock(
+            return_value={"updates": {"updatedRange": "Sheet1!A1:C1"}}
+        )
         client.values_batch_update = Mock()
         properties = {
             "title": "Sheet1",
