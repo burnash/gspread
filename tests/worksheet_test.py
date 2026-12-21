@@ -4,6 +4,8 @@ import random
 import re
 from inspect import signature
 from typing import Generator
+from unittest import TestCase
+from unittest.mock import Mock
 
 import pytest
 from pytest import FixtureRequest
@@ -12,6 +14,7 @@ import gspread
 from gspread import utils
 from gspread.client import Client
 from gspread.exceptions import APIError, GSpreadException
+from gspread.http_client import HTTPClient
 from gspread.spreadsheet import Spreadsheet
 from gspread.worksheet import Worksheet
 
@@ -1291,7 +1294,8 @@ class WorksheetTest(GspreadTest):
         row_num_after = self.sheet.row_count
 
         self.assertEqual(value_list, read_values)
-        self.assertEqual(row_num_before + 1, row_num_after)
+        # the row was written in an existing blank row, the sheet did not grow
+        self.assertEqual(row_num_before, row_num_after)
 
     @pytest.mark.vcr()
     def test_append_row_with_empty_value(self):
@@ -2074,3 +2078,83 @@ class WorksheetTest(GspreadTest):
         # Further ensure we are able to access the exception's properties after pickling
         reloaded_exception = pickle.loads(pickle.dumps(ex.exception))  # nosec
         self.assertEqual(reloaded_exception.args[0]["status"], "INVALID_ARGUMENT")
+
+
+class WorksheetSizeAfterAppendTest(TestCase):
+    """The local row and column counts must follow what the API really did."""
+
+    def _make_sheet(self, updated_range=None, rows=10, cols=5):
+        client = Mock(spec=HTTPClient)
+        updates = {} if updated_range is None else {"updatedRange": updated_range}
+        client.values_append.return_value = {"updates": updates}
+        properties = {
+            "sheetId": 0,
+            "title": "Sheet1",
+            "gridProperties": {"rowCount": rows, "columnCount": cols},
+        }
+        return Worksheet(Mock(), properties, "spreadsheet_id", client)
+
+    def _assert_size(self, sheet, rows, cols):
+        self.assertEqual((sheet.row_count, sheet.col_count), (rows, cols))
+
+    def test_append_in_blank_rows_keeps_size(self):
+        sheet = self._make_sheet("Sheet1!A2:B3")
+        sheet.append_rows([[1, 2], [3, 4]])
+        self._assert_size(sheet, 10, 5)
+
+    def test_append_past_the_last_row_adds_only_missing_rows(self):
+        sheet = self._make_sheet("Sheet1!A10:B12")
+        sheet.append_rows([[1, 2], [3, 4], [5, 6]])
+        self._assert_size(sheet, 12, 5)
+
+    def test_append_wide_row_updates_col_count(self):
+        sheet = self._make_sheet("Sheet1!A1:H1")
+        sheet.append_row(list(range(8)))
+        self._assert_size(sheet, 10, 8)
+
+    def test_append_single_cell(self):
+        sheet = self._make_sheet("Sheet1!A11")
+        sheet.append_row([1])
+        self._assert_size(sheet, 11, 5)
+
+    def test_append_with_insert_rows_option_adds_every_row(self):
+        for option in ("INSERT_ROWS", utils.InsertDataOption.insert_rows):
+            with self.subTest(option=option):
+                sheet = self._make_sheet("Sheet1!A2:B3")
+                sheet.append_rows([[1, 2], [3, 4]], insert_data_option=option)
+                self._assert_size(sheet, 12, 5)
+
+    def test_append_nothing_keeps_size(self):
+        sheet = self._make_sheet(updated_range=None)
+        sheet.append_rows([])
+        self._assert_size(sheet, 10, 5)
+
+    def test_append_with_exclamation_mark_in_title(self):
+        sheet = self._make_sheet("'Hello! A1:Z99!'!A11:F11")
+        sheet.append_row(list(range(6)))
+        self._assert_size(sheet, 11, 6)
+
+    def test_add_rows_and_cols_after_append_use_the_real_size(self):
+        """A stale size made add_rows add too many rows, and add_cols drop columns."""
+        sheet = self._make_sheet("Sheet1!A2:H2")
+        sheet.append_row(list(range(8)))
+        sheet.add_rows(1)
+        sheet.add_cols(1)
+
+        sizes = [
+            call.args[1]["requests"][0]["updateSheetProperties"]["properties"][
+                "gridProperties"
+            ]
+            for call in sheet.client.batch_update.call_args_list
+        ]
+        self.assertEqual(sizes, [{"rowCount": 11}, {"columnCount": 9}])
+
+    def test_insert_wide_row_updates_both_counts(self):
+        sheet = self._make_sheet("Sheet1!A2:H2")
+        sheet.insert_row(list(range(8)), 2)
+        self._assert_size(sheet, 11, 8)
+
+    def test_insert_long_col_updates_both_counts(self):
+        sheet = self._make_sheet("Sheet1!B1:B12")
+        sheet.insert_cols([list(range(12))], 2)
+        self._assert_size(sheet, 12, 6)
