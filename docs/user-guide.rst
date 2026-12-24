@@ -58,7 +58,7 @@ with yourself:
 
    sh.share('otto@example.com', perm_type='user', role='writer')
 
-See :meth:`~gspread.models.Spreadsheet.share` documentation for a full list of accepted parameters.
+See :meth:`~gspread.spreadsheet.Spreadsheet.share` documentation for a full list of accepted parameters.
 
 
 Selecting a Worksheet
@@ -209,11 +209,11 @@ Get all values from the first column:
 
     Here are the methods that may help you to reduce API calls:
 
-        * :meth:`~gspread.models.Worksheet.get_all_values` fetches values from all of the cells of the sheet.
-        * :meth:`~gspread.models.Worksheet.get` fetches all values from a range of cells.
-        * :meth:`~gspread.models.Worksheet.batch_get` can fetch values from multiple ranges of cells with one API call.
-        * :meth:`~gspread.models.Worksheet.update` lets you update a range of cells with a list of lists.
-        * :meth:`~gspread.models.Worksheet.batch_update` lets you update multiple ranges of cells with one API call.
+        * :meth:`~gspread.worksheet.Worksheet.get_all_values` fetches values from all of the cells of the sheet.
+        * :meth:`~gspread.worksheet.Worksheet.get` fetches all values from a range of cells.
+        * :meth:`~gspread.worksheet.Worksheet.batch_get` can fetch values from multiple ranges of cells with one API call.
+        * :meth:`~gspread.worksheet.Worksheet.update` lets you update a range of cells with a list of lists.
+        * :meth:`~gspread.worksheet.Worksheet.batch_update` lets you update multiple ranges of cells with one API call.
 
 
 Getting All Values From a Worksheet as a List of Lists
@@ -538,7 +538,7 @@ Color the background of **A2:B2** cell range in black, change horizontal alignme
        }
    })
 
-The second argument to :meth:`~gspread.models.Worksheet.format` is a dictionary containing the fields to update. A full specification of format options is available at `CellFormat <https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets/cells#cellformat>`_ in Sheet API Reference.
+The second argument to :meth:`~gspread.worksheet.Worksheet.format` is a dictionary containing the fields to update. A full specification of format options is available at `CellFormat <https://developers.google.com/sheets/api/reference/rest/v4/spreadsheets/cells#cellformat>`_ in Sheet API Reference.
 
 .. Tip::
     for more complex formatting see :ref:`gspread-formating-label`.
@@ -574,7 +574,7 @@ Delete a named range:
 Using gspread with pandas
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-`pandas <https://pandas.pydata.org/>`_ is a popular library for data analysis. The simplest way to get data from a sheet to a pandas DataFrame is with :meth:`~gspread.models.Worksheet.get_all_records`:
+`pandas <https://pandas.pydata.org/>`_ is a popular library for data analysis. The simplest way to get data from a sheet to a pandas DataFrame is with :meth:`~gspread.worksheet.Worksheet.get_all_records`:
 
 .. code:: python
 
@@ -582,7 +582,7 @@ Using gspread with pandas
 
    dataframe = pd.DataFrame(worksheet.get_all_records())
 
-Here's a basic example for writing a dataframe to a sheet. With :meth:`~gspread.models.Worksheet.update` we put the header of a dataframe into the first row of a sheet followed by the values of a dataframe:
+Here's a basic example for writing a dataframe to a sheet. With :meth:`~gspread.worksheet.Worksheet.update` we put the header of a dataframe into the first row of a sheet followed by the values of a dataframe:
 
 .. code:: python
 
