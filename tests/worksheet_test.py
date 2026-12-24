@@ -4,6 +4,7 @@ import random
 import re
 from inspect import signature
 from typing import Generator
+from unittest.mock import Mock
 
 import pytest
 from pytest import FixtureRequest
@@ -12,10 +13,39 @@ import gspread
 from gspread import utils
 from gspread.client import Client
 from gspread.exceptions import APIError, GSpreadException
+from gspread.http_client import HTTPClient
 from gspread.spreadsheet import Spreadsheet
 from gspread.worksheet import Worksheet
 
 from .conftest import I18N_STR, GspreadTest
+
+
+@pytest.mark.parametrize(
+    "scope", [{"in_row": 2}, {"in_column": 2}], ids=["row", "column"]
+)
+@pytest.mark.parametrize(
+    "method, expected", [("find", None), ("findall", [])], ids=["find", "findall"]
+)
+def test_search_in_trailing_empty_dimension(scope, method, expected):
+    session = Mock()
+    session.request.return_value.ok = True
+    session.request.return_value.json.return_value = {
+        "range": "Sheet1!A1:E5",
+        "majorDimension": "ROWS",
+        "values": [["present"]],
+    }
+    sheet = Worksheet(
+        spreadsheet=None,
+        properties={
+            "sheetId": 0,
+            "title": "Sheet1",
+            "gridProperties": {"rowCount": 5, "columnCount": 5},
+        },
+        spreadsheet_id="abc123",
+        client=HTTPClient(auth=None, session=session),
+    )
+
+    assert getattr(sheet, method)("present", **scope) == expected
 
 
 class WorksheetTest(GspreadTest):

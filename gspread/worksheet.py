@@ -2479,12 +2479,16 @@ class Worksheet:
         if in_row is not None and in_column is not None:
             raise TypeError("Either 'in_row' or 'in_column' should be specified.")
 
+        # The values response omits trailing empty rows and columns.
         if in_column is not None:
             return [
                 Cell(row=i + 1, col=in_column, value=str(row[in_column - 1]))
                 for i, row in enumerate(values)
+                if in_column <= len(row)
             ]
         elif in_row is not None:
+            if in_row > len(values):
+                return []
             return [
                 Cell(row=in_row, col=j + 1, value=str(value))
                 for j, value in enumerate(values[in_row - 1])
