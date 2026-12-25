@@ -28,6 +28,8 @@ from google.auth.credentials import Credentials
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import AuthorizedSession
 from requests import Response, Session
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import ConnectTimeout, Timeout
 
 from .exceptions import APIError, UnSupportedExportFormat
 from .urls import (
@@ -555,6 +557,16 @@ class BackOffHTTPClient(HTTPClient):
         method used.
 
     .. note::
+        Transport failures (timeouts and connection errors) are also
+        retried, with one safety restriction: a connect timeout is
+        retried for any method because the request was never sent,
+        while any other timeout or connection error is retried only
+        for idempotent methods (GET, HEAD, PUT, DELETE, OPTIONS).
+        A read timeout on POST or PATCH may mean the server already
+        processed the request, so it is raised immediately instead
+        of risking a duplicated write.
+
+    .. note::
         Currently known issues are:
 
         * will retry exponentially even when the error should
@@ -568,6 +580,11 @@ class BackOffHTTPClient(HTTPClient):
     ]
     _NR_BACKOFF: int = 0
     _MAX_BACKOFF: int = 128  # arbitrary maximum backoff
+    # Methods that can be safely replayed after a transport failure where
+    # the request may already have reached the server (e.g. a read timeout).
+    # POST and PATCH are excluded: replaying e.g. values:append could
+    # duplicate rows.
+    _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "PUT", "DELETE", "OPTIONS"})
 
     def request(self, *args: Any, **kwargs: Any) -> Response:
         # Check if we should retry the request
@@ -624,23 +641,46 @@ class BackOffHTTPClient(HTTPClient):
             self._NR_BACKOFF = 0
             raise err
         except RefreshError as err:
-            self._NR_BACKOFF += 1
-            wait = min(2**self._NR_BACKOFF, self._MAX_BACKOFF)
+            return self._retry_or_raise(err, args, kwargs)
+        except (Timeout, RequestsConnectionError) as err:
+            # Transport-level failure: no HTTP response was received, so
+            # APIError handling above never sees it. A connect timeout means
+            # the request was never sent and is always safe to replay; any
+            # other timeout/connection error may mean the server already
+            # processed the request, so only replay idempotent methods.
+            if not self._is_safe_to_replay(err, args, kwargs):
+                raise
+            return self._retry_or_raise(err, args, kwargs)
 
-            if 2**self._NR_BACKOFF <= self._MAX_BACKOFF:
-                time.sleep(wait)
+    def _retry_or_raise(self, err: Exception, args: Any, kwargs: Any) -> Response:
+        self._NR_BACKOFF += 1
+        wait = min(2**self._NR_BACKOFF, self._MAX_BACKOFF)
 
-                # make the request again
-                response = self.request(*args, **kwargs)
+        if 2**self._NR_BACKOFF <= self._MAX_BACKOFF:
+            time.sleep(wait)
 
-                # reset counters for next time
-                self._NR_BACKOFF = 0
+            # make the request again
+            response = self.request(*args, **kwargs)
 
-                return response
-
-            # failed too many times, raise APIEerror
+            # reset counters for next time
             self._NR_BACKOFF = 0
-            raise err
+
+            return response
+
+        # failed too many times, raise the original error
+        self._NR_BACKOFF = 0
+        raise err
+
+    def _is_safe_to_replay(self, err: Exception, args: Any, kwargs: Any) -> bool:
+        # A streamed file body may already be partly consumed, so
+        # replaying it could upload truncated data: never replay it.
+        files = kwargs.get("files", args[5] if len(args) > 5 else None)
+        if files is not None:
+            return False
+        if isinstance(err, ConnectTimeout):
+            return True
+        method = str(args[0] if args else kwargs.get("method", "")).upper()
+        return method in self._IDEMPOTENT_METHODS
 
 
 HTTPClientType = Type[HTTPClient]
