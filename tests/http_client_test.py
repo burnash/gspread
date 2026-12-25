@@ -3,6 +3,9 @@ import json
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import ConnectTimeout, ReadTimeout
+
 from gspread.exceptions import APIError
 from gspread.http_client import BackOffHTTPClient, HTTPClient
 from gspread.worksheet import Worksheet
@@ -167,3 +170,172 @@ class BackOffHTTPClientTest(TestCase):
 
         # Same bound as the other retryable errors: initial call plus 7 retries.
         self.assertEqual(session.request.call_count, 8)
+
+    @staticmethod
+    def _backoff_client(side_effect):
+        session = Mock()
+        session.request.side_effect = side_effect
+        return BackOffHTTPClient(auth=None, session=session), session
+
+    def test_retries_read_timeout_on_idempotent_method(self):
+        success = Mock(ok=True)
+        client, session = self._backoff_client([ReadTimeout(), success])
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            self.assertIs(client.request("get", "http://example.com"), success)
+
+        sleep.assert_called_once_with(2)
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_retries_read_timeout_on_put(self):
+        # values_update uses PUT, which replaces a fixed range, so replaying
+        # it after a read timeout cannot duplicate data.
+        success = Mock(ok=True)
+        client, session = self._backoff_client([ReadTimeout(), success])
+
+        with patch("gspread.http_client.time.sleep"):
+            self.assertIs(client.request("put", "http://example.com"), success)
+
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_retries_connection_error_on_get(self):
+        # Connection errors (reset, DNS, refused) happen even when the user
+        # never configured a timeout, unlike ReadTimeout.
+        success = Mock(ok=True)
+        client, session = self._backoff_client([RequestsConnectionError(), success])
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            self.assertIs(client.request("get", "http://example.com"), success)
+
+        sleep.assert_called_once_with(2)
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_does_not_retry_read_timeout_on_post(self):
+        # A read timeout on POST may mean the server already processed the
+        # request (e.g. values:append); replaying it could duplicate data.
+        client, session = self._backoff_client(ReadTimeout())
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            with self.assertRaises(ReadTimeout):
+                client.request("post", "http://example.com")
+
+        sleep.assert_not_called()
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_does_not_retry_connection_error_on_post(self):
+        # A generic ConnectionError does not prove the request was never
+        # sent (unlike ConnectTimeout), so POST stays fail-fast.
+        client, session = self._backoff_client(RequestsConnectionError())
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            with self.assertRaises(RequestsConnectionError):
+                client.request("post", "http://example.com")
+
+        sleep.assert_not_called()
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_does_not_retry_read_timeout_on_patch(self):
+        # PATCH is not guaranteed idempotent (ownership transfer uses it),
+        # so it gets the same fail-fast treatment as POST.
+        client, session = self._backoff_client(ReadTimeout())
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            with self.assertRaises(ReadTimeout):
+                client.request("patch", "http://example.com")
+
+        sleep.assert_not_called()
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_retries_connect_timeout_on_post(self):
+        # A connect timeout means the request was never sent, so replaying
+        # even a POST cannot duplicate server-side effects.
+        success = Mock(ok=True)
+        client, session = self._backoff_client([ConnectTimeout(), success])
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            self.assertIs(client.request("post", "http://example.com"), success)
+
+        sleep.assert_called_once_with(2)
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_does_not_replay_streamed_file_body(self):
+        # A file-like body may already be partly consumed by the failed
+        # attempt; replaying it could upload truncated data.
+        client, session = self._backoff_client(ReadTimeout())
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            with self.assertRaises(ReadTimeout):
+                client.request("put", "http://example.com", files={"file": Mock()})
+
+        sleep.assert_not_called()
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_method_passed_as_keyword_is_retried(self):
+        success = Mock(ok=True)
+        client, session = self._backoff_client([ReadTimeout(), success])
+
+        with patch("gspread.http_client.time.sleep"):
+            response = client.request(method="get", endpoint="http://example.com")
+
+        self.assertIs(response, success)
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_transport_backoff_waits_grow_exponentially(self):
+        success = Mock(ok=True)
+        client, session = self._backoff_client(
+            [ReadTimeout(), ReadTimeout(), ReadTimeout(), success]
+        )
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            self.assertIs(client.request("get", "http://example.com"), success)
+
+        waits = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(waits, [2, 4, 8])
+        self.assertEqual(session.request.call_count, 4)
+
+    def test_mixed_api_and_transport_failures_share_backoff(self):
+        # A flaky request that alternates between a 500 response and a
+        # timeout must keep one growing backoff, not restart at 2 seconds
+        # for each failure type.
+        success = Mock(ok=True)
+        client, session = self._backoff_client(
+            [self._error_response(500), ReadTimeout(), success]
+        )
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            self.assertIs(client.request("get", "http://example.com"), success)
+
+        waits = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(waits, [2, 4])
+        self.assertEqual(session.request.call_count, 3)
+
+    def test_gives_up_after_max_backoff_on_timeout(self):
+        client, session = self._backoff_client(ReadTimeout())
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            with self.assertRaises(ReadTimeout):
+                client.request("get", "http://example.com")
+
+        # Same bound as the other retryable errors: initial call plus 7
+        # retries, waiting 2, 4, ..., 128 seconds between them.
+        self.assertEqual(session.request.call_count, 8)
+        waits = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(waits, [2, 4, 8, 16, 32, 64, 128])
+
+    def test_counter_resets_after_transport_exhaustion(self):
+        # After giving up, the next unrelated request must start from the
+        # shortest wait again, not inherit an exhausted backoff budget.
+        success = Mock(ok=True)
+        client, session = self._backoff_client(
+            [ReadTimeout()] * 8 + [ReadTimeout(), success]
+        )
+
+        with patch("gspread.http_client.time.sleep"):
+            with self.assertRaises(ReadTimeout):
+                client.request("get", "http://example.com/first")
+
+        with patch("gspread.http_client.time.sleep") as sleep:
+            self.assertIs(client.request("get", "http://example.com/second"), success)
+
+        sleep.assert_called_once_with(2)
+        self.assertEqual(session.request.call_count, 10)
