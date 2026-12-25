@@ -4,6 +4,7 @@ import random
 import re
 from inspect import signature
 from typing import Generator
+from unittest.mock import Mock
 
 import pytest
 from pytest import FixtureRequest
@@ -1519,7 +1520,8 @@ class WorksheetTest(GspreadTest):
         self.sheet.update_cells(cell_list)
 
         self.sheet.clear()
-        self.assertEqual(self.sheet.get_all_values(), [[]])
+        # an empty sheet has no rows of data: [] rather than [[]] (issue #1533)
+        self.assertEqual(self.sheet.get_all_values(), [])
 
     @pytest.mark.vcr()
     def test_update_and_get(self):
@@ -2074,3 +2076,58 @@ class WorksheetTest(GspreadTest):
         # Further ensure we are able to access the exception's properties after pickling
         reloaded_exception = pickle.loads(pickle.dumps(ex.exception))  # nosec
         self.assertEqual(reloaded_exception.args[0]["status"], "INVALID_ARGUMENT")
+
+
+class TestEmptyWorksheetValues:
+    """Offline regression tests for issue #1533.
+
+    The Sheets API omits "values" from its response when a sheet or
+    range is empty. Reading a whole empty sheet should return []
+    (the pre-v6 behaviour), while an explicitly requested empty
+    range keeps returning [[]].
+    """
+
+    def make_worksheet(self, response):
+        client = gspread.http_client.HTTPClient(auth=None, session=Mock())
+        client.values_get = Mock(return_value=response)
+        client.fetch_sheet_metadata = Mock(
+            return_value={"sheets": [{"properties": {"title": "Sheet1"}}]}
+        )
+        return Worksheet(
+            spreadsheet=Mock(),
+            properties={
+                "title": "Sheet1",
+                "sheetId": 0,
+                "gridProperties": {"rowCount": 100, "columnCount": 26},
+            },
+            spreadsheet_id="test-spreadsheet-id",
+            client=client,
+        )
+
+    def test_get_all_values_empty_sheet(self):
+        sheet = self.make_worksheet({"range": "Sheet1", "majorDimension": "ROWS"})
+        assert sheet.get_all_values() == []
+        assert sheet.get_values() == []
+        assert list(sheet.get()) == []
+
+    def test_get_all_values_empty_sheet_explicit_empty_values(self):
+        sheet = self.make_worksheet(
+            {"range": "Sheet1", "majorDimension": "ROWS", "values": [[]]}
+        )
+        assert sheet.get_all_values() == []
+
+    def test_get_values_empty_range_unchanged(self):
+        sheet = self.make_worksheet({"range": "Sheet1!A1:B1", "majorDimension": "ROWS"})
+        assert sheet.get_values("A1:B1") == [[]]
+
+    def test_get_all_values_empty_sheet_combine_merged_cells(self):
+        sheet = self.make_worksheet({"range": "Sheet1", "majorDimension": "ROWS"})
+        assert sheet.get_all_values(combine_merged_cells=True) == []
+
+    def test_get_all_records_empty_sheet(self):
+        sheet = self.make_worksheet({"range": "Sheet1", "majorDimension": "ROWS"})
+        assert sheet.get_all_records() == []
+
+    def test_get_values_maintain_size_empty_range(self):
+        sheet = self.make_worksheet({"range": "Sheet1!A1:B2", "majorDimension": "ROWS"})
+        assert sheet.get_values("A1:B2", maintain_size=True) == [["", ""], ["", ""]]

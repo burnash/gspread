@@ -441,6 +441,11 @@ class UtilsTest(unittest.TestCase):
 
         self.assertEqual(actual, expected)
 
+    def test_fill_gaps_empty(self):
+        """an empty matrix with no dimensions stays empty (issue #1533)"""
+        self.assertEqual(utils.fill_gaps([]), [])
+        self.assertEqual(utils.fill_gaps([], 2, 3), [["", "", ""], ["", "", ""]])
+
     def test_is_full_a1_notation(self):
         """test is_full_a1_notation function"""
         self.assertTrue(utils.is_full_a1_notation("A1:B2"))

@@ -693,7 +693,8 @@ def fill_gaps(
 
         return [rightpad(row, max_cols, padding_value=padding_value) for row in L]
     except ValueError:
-        return [[]]
+        # L is empty and no dimensions were given: there is nothing to pad
+        return []
 
 
 def cell_list_to_rect(cell_list: List["Cell"]) -> List[List[Optional[str]]]:
@@ -815,6 +816,9 @@ def combined_merge_values(
     :returns: matrix of values with merged coordinates filled according to top-left value
     :rtype: list(list(any))
     """
+    if not values:
+        return []
+
     merges = worksheet_metadata.get("merges", [])
     # each merge has "startRowIndex", "endRowIndex", "startColumnIndex", "endColumnIndex
     new_values = [list(row) for row in values]
