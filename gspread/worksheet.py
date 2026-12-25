@@ -158,6 +158,31 @@ class ValueRange(list):
             return default
 
 
+def _values_from_response(
+    response: Mapping[str, Any],
+    range_name: Optional[str],
+    pad_values: bool,
+) -> List[List[Any]]:
+    """Extract the values matrix from a Sheets API values response.
+
+    The API omits "values" when the requested range is empty. For a
+    whole (empty) sheet, return [] as gspread did before v6 (see
+    issue #1533). An explicitly requested empty range keeps returning
+    [[]], as existing callers and tests rely on it.
+    """
+    values = response.get("values", [[]] if range_name else [])
+    if not range_name and values == [[]]:
+        values = []
+
+    if pad_values is True:
+        try:
+            values = fill_gaps(values)
+        except KeyError:
+            values = [[]] if range_name else []
+
+    return values
+
+
 class Worksheet:
     """The class that represents a single sheet in a spreadsheet
     (aka "worksheet").
@@ -563,7 +588,7 @@ class Worksheet:
             value_render_option=value_render_option,
             pad_values=True,
         )
-        if entire_sheet == [[]]:
+        if not entire_sheet or entire_sheet == [[]]:
             # see test_get_all_records_with_all_values_blank
             #  we don't know the length of the sheet so we return []
             return []
@@ -959,13 +984,7 @@ class Worksheet:
             self.spreadsheet_id, get_range_name, params=params
         )
 
-        values = response.get("values", [[]])
-
-        if pad_values is True:
-            try:
-                values = fill_gaps(values)
-            except KeyError:
-                values = [[]]
+        values = _values_from_response(response, range_name, pad_values)
 
         if combine_merged_cells is True:
             spreadsheet_meta = self.client.fetch_sheet_metadata(self.spreadsheet_id)
