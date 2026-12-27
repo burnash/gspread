@@ -3,8 +3,9 @@ import json
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from gspread.exceptions import APIError
+from gspread.exceptions import APIError, GSpreadException
 from gspread.http_client import BackOffHTTPClient, HTTPClient
+from gspread.utils import Dimension
 from gspread.worksheet import Worksheet
 
 
@@ -167,3 +168,117 @@ class BackOffHTTPClientTest(TestCase):
 
         # Same bound as the other retryable errors: initial call plus 7 retries.
         self.assertEqual(session.request.call_count, 8)
+
+
+class WorksheetGetAllRecordsMajorDimensionTest(TestCase):
+    def _make_worksheet(self, response):
+        client = HTTPClient(auth=None, session=Mock())
+        client.values_get = Mock(return_value=response)
+        properties = {
+            "title": "Sheet1",
+            "gridProperties": {"rowCount": 5, "columnCount": 5},
+        }
+        worksheet = Worksheet(
+            spreadsheet=None,
+            properties=properties,
+            spreadsheet_id="abc123",
+            client=client,
+        )
+        return worksheet, client
+
+    def test_default_major_dimension_is_none(self):
+        response = {
+            "range": "'Sheet1'!A1:B2",
+            "majorDimension": "ROWS",
+            "values": [
+                ["Name", "Age"],
+                ["Alice", "30"],
+            ],
+        }
+        worksheet, client = self._make_worksheet(response)
+
+        records = worksheet.get_all_records()
+
+        self.assertIsNone(
+            client.values_get.call_args.kwargs["params"]["majorDimension"]
+        )
+        self.assertEqual(records, [{"Name": "Alice", "Age": 30}])
+
+    def test_major_dimension_cols(self):
+        response = {
+            "range": "'Sheet1'!A1:C3",
+            "majorDimension": "COLUMNS",
+            "values": [
+                ["Name", "Age", "City"],
+                ["Alice", "30", "NY"],
+                ["Bob", "25"],
+            ],
+        }
+        worksheet, client = self._make_worksheet(response)
+
+        records = worksheet.get_all_records(major_dimension=Dimension.cols)
+
+        self.assertEqual(
+            client.values_get.call_args.kwargs["params"]["majorDimension"],
+            Dimension.cols,
+        )
+        self.assertEqual(
+            records,
+            [
+                {"Name": "Alice", "Age": 30, "City": "NY"},
+                {"Name": "Bob", "Age": 25, "City": ""},
+            ],
+        )
+
+    def test_major_dimension_cols_with_head_and_options(self):
+        response = {
+            "range": "'Sheet1'!A1:C3",
+            "majorDimension": "COLUMNS",
+            "values": [
+                ["Ignored", "Ignored", "Ignored"],
+                ["Name", "Age", "Note"],
+                ["Alice", "30", ""],
+            ],
+        }
+        worksheet, _ = self._make_worksheet(response)
+
+        records = worksheet.get_all_records(
+            head=2,
+            expected_headers=["Name", "Age"],
+            default_blank=None,
+            numericise_ignore=[2],
+            major_dimension=Dimension.cols,
+        )
+
+        self.assertEqual(records, [{"Name": "Alice", "Age": "30", "Note": None}])
+
+    def test_major_dimension_cols_duplicate_headers_raises(self):
+        response = {
+            "range": "'Sheet1'!A1:B2",
+            "majorDimension": "COLUMNS",
+            "values": [
+                ["Name", "Name"],
+                ["Alice", "Bob"],
+            ],
+        }
+        worksheet, _ = self._make_worksheet(response)
+
+        with self.assertRaises(GSpreadException) as ctx:
+            worksheet.get_all_records(major_dimension=Dimension.cols)
+
+        self.assertIn("header column", str(ctx.exception))
+
+    def test_major_dimension_cols_empty_sheet(self):
+        response = {
+            "range": "'Sheet1'!A1:E5",
+            "majorDimension": "COLUMNS",
+        }
+        worksheet, client = self._make_worksheet(response)
+
+        records = worksheet.get_all_records(major_dimension=Dimension.cols)
+
+        self.assertEqual(
+            client.values_get.call_args.kwargs["params"]["majorDimension"],
+            Dimension.cols,
+        )
+        self.assertEqual(records, [])
