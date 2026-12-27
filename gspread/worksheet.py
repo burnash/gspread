@@ -503,15 +503,17 @@ class Worksheet:
         numericise_ignore: Iterable[Union[str, int]] = [],
         allow_underscores_in_numeric_literals: bool = False,
         empty2zero: bool = False,
+        major_dimension: Optional[Dimension] = None,
     ) -> List[Dict[str, Union[int, float, str]]]:
         """Returns a list of dictionaries, all of them having the contents of
-        the spreadsheet with the head row as keys and each of these
-        dictionaries holding the contents of subsequent rows of cells as
-        values.
+        the spreadsheet with the head row (or column when
+        ``major_dimension=Dimension.cols``) as keys and each of these
+        dictionaries holding the contents of subsequent rows (or columns) of
+        cells as values.
 
         This method uses the function :func:`gspread.utils.to_records` to build the resulting
         records. It mainly wraps around the function and handles the simplest use case
-        using a header row (default = 1) and the rest of the entire sheet.
+        using a header row (or column, default = 1) and the rest of the entire sheet.
 
         .. note::
 
@@ -521,7 +523,8 @@ class Worksheet:
         Cell values are numericised (strings that can be read as ints or floats
         are converted), unless specified in numericise_ignore
 
-        :param int head: (optional) Determines which row to use as keys,
+        :param int head: (optional) Determines which row (or column when
+            ``major_dimension=Dimension.cols``) to use as keys,
             starting from 1 following the numeration of the spreadsheet.
         :param list expected_headers: (optional) List of expected headers, they must be unique.
 
@@ -535,12 +538,17 @@ class Worksheet:
         :param Any default_blank: (optional) Determines which value to use for
             blank cells, defaults to empty string.
         :param list numericise_ignore: (optional) List of ints of indices of
-            the columns (starting at 1) to ignore numericising, special use
+            the columns (or rows when ``major_dimension=Dimension.cols``),
+            starting at 1, to ignore numericising, special use
             of ['all'] to ignore numericising on all columns.
         :param bool allow_underscores_in_numeric_literals: (optional) Allow
             underscores in numeric literals, as introduced in PEP 515
         :param bool empty2zero: (optional) Determines whether empty cells are
             converted to zeros when numericised, defaults to False.
+        :param major_dimension: (optional) The major dimension of the
+            values. `Dimension.rows` ("ROWS") or `Dimension.cols` ("COLUMNS").
+            Defaults to `Dimension.rows`.
+        :type major_dimension: :class:`~gspread.utils.Dimension`
 
 
         Examples::
@@ -558,8 +566,16 @@ class Worksheet:
                 {"A1": "A6", "B2": "B7", "C3": "C8"},
                 {"A1": "A11", "B2": "B12", "C3": "C13"}
             ]
+
+            # Read all columns from the sheet
+            >>> worksheet.get_all_records(major_dimension=Dimension.cols)
+            [
+                {"A1": "B2", "A6": "B7", "A11": "B12"},
+                {"A1": "C3", "A6": "C8", "A11": "C13"}
+            ]
         """
         entire_sheet = self.get(
+            major_dimension=major_dimension,
             value_render_option=value_render_option,
             pad_values=True,
         )
@@ -578,9 +594,14 @@ class Worksheet:
         if expected_headers is None:
             duplicates = get_dupes(keys)
             if duplicates:
+                header_type = {
+                    Dimension.rows: "row",
+                    Dimension.cols: "column",
+                    None: "row",
+                }.get(major_dimension, "row")
                 raise GSpreadException(
-                    f"the header row in the worksheet contains duplicates: {duplicates}"
-                    "To manually set the header row, use the `expected_headers` "
+                    f"the header {header_type} in the worksheet contains duplicates: {duplicates}"
+                    f"To manually set the header {header_type}, use the `expected_headers` "
                     "parameter of `get_all_records()`"
                 )
         else:
