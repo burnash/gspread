@@ -4,6 +4,7 @@ import random
 import re
 from inspect import signature
 from typing import Generator
+from unittest.mock import Mock
 
 import pytest
 from pytest import FixtureRequest
@@ -16,6 +17,21 @@ from gspread.spreadsheet import Spreadsheet
 from gspread.worksheet import Worksheet
 
 from .conftest import I18N_STR, GspreadTest
+
+
+def test_clear_tab_color_when_unset():
+    client = Mock(spec=gspread.http_client.HTTPClient)
+    sheet = Worksheet(
+        spreadsheet=Mock(spec=Spreadsheet),
+        properties={"sheetId": 0},
+        spreadsheet_id="abc123",
+        client=client,
+    )
+
+    response = sheet.clear_tab_color()
+
+    assert response is client.batch_update.return_value
+    assert sheet.tab_color is None
 
 
 class WorksheetTest(GspreadTest):

@@ -1686,7 +1686,7 @@ class Worksheet:
             ],
         }
         response = self.client.batch_update(self.spreadsheet_id, body)
-        self._properties.pop("tabColorStyle")
+        self._properties.pop("tabColorStyle", None)
         return response
 
     def update_index(self, index: int) -> JSONResponse:
