@@ -7,6 +7,9 @@ on:
       - "*" # ignore all tags, release.yaml will trigger the CI
   pull_request: # run on all pull requests
 
+permissions:
+  contents: read
+
 concurrency:
   cancel-in-progress: true
   group: group-${{ github.ref_name }}
@@ -14,6 +17,7 @@ concurrency:
 jobs:
   lint_python:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -23,6 +27,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
       - run: pip install -U pip
       - run: pip install -U bandit pyupgrade pip-audit tox setuptools
       - run: bandit --recursive --skip B105,B110,B311,B605,B607 --exclude ./.tox .
