@@ -24,8 +24,6 @@ jobs:
         python: ["3.8", "3.9", "3.10", "3.11", "3.x"]
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
