@@ -60,6 +60,17 @@ class UtilsTest(unittest.TestCase):
         gid = "ogsrar0"
         self.assertEqual(utils.wid_to_gid(gid), "1015761654")
 
+    def test_numericise_preserves_other_commas(self):
+        for value in ("12,50", "1.234,56", "1,2,3", "1,,000", "42,", "1e2,3"):
+            with self.subTest(value=value):
+                self.assertEqual(utils.numericise(value), value)
+
+    def test_numericise_grouped_numbers(self):
+        self.assertEqual(
+            utils.numericise_all([" 2,000,000.01 ", "-1,200", "1,23,456", "+1,000e-2"]),
+            [2000000.01, -1200, 123456, 10.0],
+        )
+
     def test_numericise(self):
         self.assertEqual(utils.numericise("faa"), "faa")
         self.assertEqual(utils.numericise("3"), 3)

@@ -47,6 +47,12 @@ SHEET_TITLE_RE = re.compile(r"'((?:[^']|'')+)'!|([^!]+)!")
 URL_KEY_V1_RE = re.compile(r"key=([^&#]+)")
 URL_KEY_V2_RE = re.compile(r"/spreadsheets/d/([a-zA-Z0-9-_]+)")
 
+# Grouped digits as in 1,234,567 or 12,34,567.
+COMMA_GROUPED_NUMBER_RE = re.compile(
+    r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})+,\d{3})"
+    r"(?:\.\d*)?(?:[eE][+-]?\d+)?"
+)
+
 
 class StrEnum(str, enum.Enum):
     def __new__(cls, value, *args, **kwargs):
@@ -283,8 +289,12 @@ def numericise(
                 return value
             value = value.replace("_", "")
 
-        # replace comma separating thousands to match python format
-        cleaned_value = value.replace(",", "")
+        # Keep decimal commas and lists such as "1,2,3" intact.
+        cleaned_value = (
+            value.replace(",", "")
+            if "," in value and COMMA_GROUPED_NUMBER_RE.fullmatch(value.strip())
+            else value
+        )
         try:
             numericised = int(cleaned_value)
         except ValueError:
