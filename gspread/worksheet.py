@@ -534,9 +534,9 @@ class Worksheet:
         :type value_render_option: :class:`~gspread.utils.ValueRenderOption`
         :param Any default_blank: (optional) Determines which value to use for
             blank cells, defaults to empty string.
-        :param list numericise_ignore: (optional) List of ints of indices of
-            the columns (starting at 1) to ignore numericising, special use
-            of ['all'] to ignore numericising on all columns.
+        :param Iterable numericise_ignore: (optional) One-based column indices
+            to skip when converting strings to numbers. Pass ``["all"]`` to
+            skip numeric conversion for every column.
         :param bool allow_underscores_in_numeric_literals: (optional) Allow
             underscores in numeric literals, as introduced in PEP 515
         :param bool empty2zero: (optional) Determines whether empty cells are
@@ -596,16 +596,15 @@ class Worksheet:
                     f"{set(expected_headers) - set(keys)}"
                 )
 
-        if numericise_ignore == ["all"]:
-            pass
-        else:
+        ignored_columns = list(numericise_ignore or [])
+        if ignored_columns != ["all"]:
             values = [
                 numericise_all(
                     row,
                     empty2zero,
                     default_blank,
                     allow_underscores_in_numeric_literals,
-                    numericise_ignore,  # type: ignore
+                    ignored_columns,  # type: ignore[arg-type]
                 )
                 for row in values
             ]

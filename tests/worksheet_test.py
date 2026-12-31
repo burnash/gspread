@@ -4,6 +4,7 @@ import random
 import re
 from inspect import signature
 from typing import Generator
+from unittest.mock import Mock
 
 import pytest
 from pytest import FixtureRequest
@@ -12,10 +13,30 @@ import gspread
 from gspread import utils
 from gspread.client import Client
 from gspread.exceptions import APIError, GSpreadException
+from gspread.http_client import HTTPClient
 from gspread.spreadsheet import Spreadsheet
 from gspread.worksheet import Worksheet
 
 from .conftest import I18N_STR, GspreadTest
+
+
+@pytest.mark.parametrize(
+    "ignore, expected",
+    [
+        (iter([2]), [{"count": 1, "id": "001"}, {"count": 2, "id": "002"}]),
+        (("all",), [{"count": "1", "id": "001"}, {"count": "2", "id": "002"}]),
+    ],
+)
+def test_get_all_records_numericise_ignore_iterables(ignore, expected):
+    client = Mock(spec=HTTPClient)
+    client.values_get.return_value = {
+        "range": "Sheet1!A1:B3",
+        "majorDimension": "ROWS",
+        "values": [["count", "id"], ["1", "001"], ["2", "002"]],
+    }
+    sheet = Worksheet(Mock(), {"title": "Sheet1"}, "sheet-id", client)
+
+    assert sheet.get_all_records(numericise_ignore=ignore) == expected
 
 
 class WorksheetTest(GspreadTest):
