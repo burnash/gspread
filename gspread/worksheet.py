@@ -82,6 +82,28 @@ JSONResponse = MutableMapping[str, Any]
 ValueRangeType = TypeVar("ValueRangeType", bound="ValueRange")
 
 
+def _pad_values(
+    values: List[List[Any]],
+    range_name: Optional[str],
+    maintain_size: bool,
+    pad_values: bool,
+) -> List[List[Any]]:
+    if pad_values is True:
+        try:
+            values = fill_gaps(values)
+        except KeyError:
+            values = [[]]
+
+    if maintain_size is True and is_full_a1_notation(range_name or ""):
+        a1_range = get_a1_from_absolute_range(range_name or "")
+        grid_range = a1_range_to_grid_range(a1_range)
+        rows = grid_range["endRowIndex"] - grid_range["startRowIndex"]
+        cols = grid_range["endColumnIndex"] - grid_range["startColumnIndex"]
+        values = fill_gaps(values, rows=rows, cols=cols)
+
+    return values
+
+
 class ValueRange(list):
     """The class holds the returned values.
 
@@ -961,11 +983,17 @@ class Worksheet:
 
         values = response.get("values", [[]])
 
-        if pad_values is True:
-            try:
-                values = fill_gaps(values)
-            except KeyError:
-                values = [[]]
+        maintain_before_merge = (
+            maintain_size is True
+            and combine_merged_cells is True
+            and (response.get("majorDimension") or major_dimension) != Dimension.cols
+        )
+        values = _pad_values(
+            values,
+            range_name,
+            maintain_size=maintain_before_merge,
+            pad_values=pad_values,
+        )
 
         if combine_merged_cells is True:
             spreadsheet_meta = self.client.fetch_sheet_metadata(self.spreadsheet_id)
@@ -1001,17 +1029,12 @@ class Worksheet:
                 start_col_index=grid_range.get("startColumnIndex", 0),
             )
 
-        # In case range_name is None
-        range_name = range_name or ""
-
-        # range_name must be a full grid range so that we can guarantee
-        #  startRowIndex and endRowIndex properties
-        if maintain_size is True and is_full_a1_notation(range_name):
-            a1_range = get_a1_from_absolute_range(range_name)
-            grid_range = a1_range_to_grid_range(a1_range)
-            rows = grid_range["endRowIndex"] - grid_range["startRowIndex"]
-            cols = grid_range["endColumnIndex"] - grid_range["startColumnIndex"]
-            values = fill_gaps(values, rows=rows, cols=cols)
+        values = _pad_values(
+            values,
+            range_name,
+            maintain_size=maintain_size is True and not maintain_before_merge,
+            pad_values=False,
+        )
 
         if return_type is GridRangeType.ValueRange:
             response["values"] = values
